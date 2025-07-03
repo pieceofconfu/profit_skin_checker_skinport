@@ -1,109 +1,126 @@
+import cloudscraper
 import requests
-import tkinter as tk
-from tkinter import ttk
+from tabulate import tabulate
+from colorama import Fore, Style, init
 
-# API endpointler
-BYNOGAME_API = "https://gw.bynogame.com/steam-listings/v2/listings?limit=50&page=1&sort=Id:-1&filters=AppId:730%3BOnlyInStock:true%3BDisplayInNewListings:true"
-SKINPORT_API = "https://api.skinport.com/v1/items?app_id=730"
+# colorama'yı başlat (Windows için renk desteği)
+init(autoreset=True)
 
-def get_bynogame_prices():
-    print("ByNoGame verisi çekiliyor...")
-    headers = {"User-Agent": "Mozilla/5.0"}
-    r = requests.get(BYNOGAME_API, headers=headers)
-    result = {}
-    if r.status_code != 200:
-        print(f"ByNoGame HTTP Hatası: {r.status_code}")
-        return result
-    data = r.json()
-    for item in data.get("Items", []):
-        name = item.get("MarketHashName", "").lower()
-        price = item.get("Price", 0) / 100  # kuruş -> TL
-        if name and price > 0:
-            result[name] = price
-            print(f"ByNoGame: {name} - {price} TL")
-    print(f"Toplam ByNoGame ürün: {len(result)}")
-    return result
-
-def get_skinport_prices():
-    print("Skinport verisi çekiliyor...")
-    headers = {"User-Agent": "Mozilla/5.0"}
-    r = requests.get(SKINPORT_API, headers=headers)
-    result = {}
-    if r.status_code != 200:
-        print(f"Skinport HTTP Hatası: {r.status_code}")
-        return result
+def input_float(prompt, default):
     try:
-        items = r.json()
-        for item in items:
-            name = item.get("market_hash_name", "").lower()
-            price = item.get("min_price")
-            if name and price:
-                result[name] = float(price)
-                print(f"Skinport: {name} - {price} EUR")
-    except Exception as e:
-        print("Skinport JSON Hatası:", e)
-    print(f"Toplam Skinport ürün: {len(result)}")
-    return result
-
-def get_euro_to_try():
-    try:
-        r = requests.get("https://api.exchangerate.host/latest?base=EUR&symbols=TRY")
-        data = r.json()
-        rate = float(data["rates"]["TRY"])
-        print(f"Döviz kuru EUR->TRY: {rate}")
-        return rate
+        val = input(f"{prompt} [{default}]: ").strip()
+        return float(val) if val else default
     except:
-        print("Döviz kuru alınamadı, varsayılan 35 kullanılıyor.")
-        return 35.0
+        print("⚠️ Geçersiz sayı girdiniz, varsayılan kullanılacak.")
+        return default
 
-def calculate_profits():
-    euro_to_try = get_euro_to_try()
-    b_prices = get_bynogame_prices()
-    s_prices = get_skinport_prices()
-    results = []
+def input_int(prompt, default):
+    try:
+        val = input(f"{prompt} [{default}]: ").strip()
+        return int(val) if val else default
+    except:
+        print("⚠️ Geçersiz sayı girdiniz, varsayılan kullanılacak.")
+        return default
 
-    # ByNoGame'deki her ürünü Skinport'ta ara (esnek isim karşılaştırma)
-    for b_name, b_price in b_prices.items():
-        matched_skins = {s_name: s_price for s_name, s_price in s_prices.items() if b_name in s_name or s_name in b_name}
-        if matched_skins:
-            min_price_eur = min(matched_skins.values())
-            sell_price_try = min_price_eur * euro_to_try
-            net_sell = sell_price_try * 0.88  # %12 komisyon
-            profit = net_sell - b_price
-            margin = (profit / b_price) * 100 if b_price else 0
-            if margin >= 15:
-                results.append((
-                    b_name.title(),
-                    round(b_price, 2),
-                    round(sell_price_try, 2),
-                    round(net_sell, 2),
-                    round(profit, 2),
-                    round(margin, 2)
-                ))
+# 🔧 Ayarlar varsayılanları
+KUR_DEFAULT = 35.0  # EUR → TRY kuru
+SKINPORT_KOMISYON_DEFAULT = 0.12
+MIN_KAR_ORANI_DEFAULT = 0.10  # %10
+LIMIT_DEFAULT = 100
+SAYFA_SAYISI_DEFAULT = 10
 
-    # Kâr marjına göre büyükten küçüğe sırala
-    results.sort(key=lambda x: x[5], reverse=True)
-    return results
+# 🌍 Skinport fiyatlarını çeker (EUR)
+def get_skinport_prices():
+    url = "https://api.skinport.com/v1/items?currency=EUR"
+    try:
+        r = requests.get(url, timeout=10)
+        r.raise_for_status()
+        items = r.json()
+        return {
+            item["market_hash_name"]: float(item["min_price"])
+            for item in items
+            if item.get("min_price")
+        }
+    except Exception as e:
+        print(f"{Fore.RED}❌ Skinport verisi alınamadı: {e}")
+        return {}
 
-def show_results():
-    for row in tree.get_children():
-        tree.delete(row)
-    rows = calculate_profits()
-    for row in rows:
-        tree.insert("", "end", values=row)
+# 🌍 ByNoGame fiyatlarını çeker (Cloudflare destekli)
+def get_bynogame_prices(limit, sayfa_sayisi):
+    all_items = {}
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Accept": "application/json"
+    }
+    scraper = cloudscraper.create_scraper()
 
-# Tkinter GUI ayarları
-root = tk.Tk()
-root.title("ByNoGame - Skinport Kar Marjı Analizi")
+    for page in range(1, sayfa_sayisi + 1):
+        url = f"https://gw.bynogame.com/steam-listings/v2/listings?limit={limit}&page={page}&sort=Id:-1"
+        try:
+            r = scraper.get(url, headers=headers, timeout=10)
+            r.raise_for_status()
+            try:
+                json_data = r.json()
+            except Exception as e:
+                print(f"{Fore.YELLOW}⚠️ JSON ayrıştırılamadı (sayfa {page}): {e}")
+                print("Yanıt:", r.text[:200], "...")
+                continue
 
-cols = ("Skin", "ByNoGame Fiyatı (TL)", "Skinport Fiyatı (TL)", "Net Gelir", "Kâr", "% Marj")
-tree = ttk.Treeview(root, columns=cols, show="headings")
-for col in cols:
-    tree.heading(col, text=col)
-    tree.column(col, width=150)
-tree.pack(fill="both", expand=True)
+            items = json_data.get("data", {}).get("result", [])
+            for item in items:
+                name = item.get("product", {}).get("marketHashName")
+                price = item.get("price")
+                if name and isinstance(price, (int, float)):
+                    all_items[name] = price
+            print(f"{Fore.CYAN}Sayfa {page} - Ürün sayısı: {len(items)}")
+        except Exception as e:
+            print(f"{Fore.RED}❌ ByNoGame sayfa {page} verisi alınamadı: {e}")
+    return all_items
 
-btn = tk.Button(root, text="Güncel Verileri Getir", command=show_results)
-btn.pack(pady=10)
+# 📊 Karşılaştırma işlemi
+def compare_prices(skinport, bynogame, kur, komisyon, min_kar_orani):
+    sonuc = []
 
-root.mainloop()
+    for item in bynogame:
+        if item in skinport:
+            alis = bynogame[item]
+            satis_gross = skinport[item] * kur
+            satis_net = satis_gross * (1 - komisyon)
+            kar = satis_net - alis
+            kar_orani = kar / alis if alis > 0 else 0
+
+            if kar_orani >= min_kar_orani:
+                sonuc.append((item, round(alis, 2), round(satis_net, 2), round(kar, 2), round(kar_orani * 100, 2)))
+
+    return sorted(sonuc, key=lambda x: x[3], reverse=True)
+
+def main():
+    print(f"{Fore.GREEN}=== CS2 Skin Kar Marjı Hesaplayıcı ==={Style.RESET_ALL}")
+
+    kur = input_float("EUR → TRY kuru giriniz", KUR_DEFAULT)
+    komisyon = input_float("Skinport komisyon oranı (örn: 0.12)", SKINPORT_KOMISYON_DEFAULT)
+    min_kar = input_float("Minimum kâr oranı (%)", MIN_KAR_ORANI_DEFAULT * 100) / 100
+    limit = input_int("ByNoGame API sayfa başı ürün limiti", LIMIT_DEFAULT)
+    sayfa_sayisi = input_int("Kaç sayfa çekilsin?", SAYFA_SAYISI_DEFAULT)
+
+    print("\n🔄 Veriler çekiliyor...\n")
+
+    skinport = get_skinport_prices()
+    bynogame = get_bynogame_prices(limit, sayfa_sayisi)
+
+    print(f"\n{Fore.GREEN}✅ Skinport'tan gelen ürün sayısı: {len(skinport)}")
+    print(f"✅ ByNoGame'den gelen ürün sayısı: {len(bynogame)}\n")
+
+    print(f"{Fore.MAGENTA}📊 Kârlı ürünler listeleniyor (Min kâr: %{min_kar * 100:.1f})...\n")
+
+    sonuc = compare_prices(skinport, bynogame, kur, komisyon, min_kar)
+
+    if not sonuc:
+        print(f"{Fore.RED}❌ Kârlı skin bulunamadı.")
+        return
+
+    tablo = tabulate(sonuc, headers=["Skin", "Alış (TRY)", "Satış Net (TRY)", "Kâr", "Kâr %"], tablefmt="fancy_grid")
+    print(tablo)
+
+if __name__ == "__main__":
+    main()
