@@ -1,7 +1,10 @@
 import cloudscraper
 import requests
-from tabulate import tabulate
+from tkinter import *
+from tkinter import ttk
+from tkinter import messagebox
 from colorama import Fore, Style, init
+import threading
 
 init(autoreset=True)
 
@@ -9,21 +12,18 @@ init(autoreset=True)
 SKINPORT_KOMISYON = 0.12
 MIN_KAR_ORANI = 0.20  # %20
 LIMIT = 500
-SAYFA_SAYISI = 42
+SAYFA_SAYISI = 10  # GUI için sayfa sayısını küçülttüm performans için
 DEFAULT_EUR_TRY = 45.0
 
-def get_euro_exchange_rate():
-    url = "https://api.exchangerate.host/latest?base=EUR&symbols=TRY"
+def get_exchange_rate():
     try:
-        r = requests.get(url, timeout=5)
-        r.raise_for_status()
-        data = r.json()
-        kur = data["rates"]["TRY"]
-        print(f"{Fore.GREEN}📈 Güncel EUR → TRY kuru: {kur}")
-        return kur
+        eur_url = "https://api.frankfurter.app/latest?from=EUR&to=TRY"
+        eur = requests.get(eur_url, timeout=5).json()["rates"]["TRY"]
+        print(f"{Fore.GREEN}📈 EUR → TRY: {eur}")
+        return float(eur)
     except Exception as e:
-        print(f"{Fore.RED}❌ Kuru alırken hata oluştu: {e}")
-        print(f"{Fore.YELLOW}Varsayılan kuru kullanılıyor: {DEFAULT_EUR_TRY}")
+        print(f"{Fore.RED}❌ Kur alınamadı: {e}")
+        print(f"{Fore.YELLOW}Varsayılan kur kullanılıyor: EUR→{DEFAULT_EUR_TRY}")
         return DEFAULT_EUR_TRY
 
 def get_skinport_prices():
@@ -54,65 +54,135 @@ def get_bynogame_prices(limit, sayfa_sayisi):
         try:
             r = scraper.get(url, headers=headers, timeout=15)
             r.raise_for_status()
-            try:
-                json_data = r.json()
-            except Exception as e:
-                print(f"{Fore.YELLOW}⚠️ JSON ayrıştırılamadı (sayfa {page}): {e}")
-                print("Yanıt:", r.text[:200], "...")
-                continue
-
+            json_data = r.json()
             items = json_data.get("data", {}).get("result", [])
             for item in items:
                 name = item.get("product", {}).get("marketHashName")
                 price = item.get("price")
+                product_id = item.get("product", {}).get("id")
+                product_url = f"https://www.bynogame.com/urun/{product_id}" if product_id else ""
                 if name and isinstance(price, (int, float)):
-                    all_items[name] = price
-            print(f"{Fore.CYAN}Sayfa {page} - Ürün sayısı: {len(items)}")
+                    all_items[name] = {
+                        "price": price,
+                        "url": product_url
+                    }
+            print(f"{Fore.CYAN}📄 ByNoGame Sayfa {page}: {len(items)} ürün")
         except Exception as e:
             print(f"{Fore.RED}❌ ByNoGame sayfa {page} verisi alınamadı: {e}")
     return all_items
 
-def compare_prices(skinport, bynogame, kur, komisyon, min_kar_orani):
+def compare_prices(skinport, bynogame, eur_try, komisyon, min_kar_orani):
     sonuc = []
 
-    for item in bynogame:
-        if item in skinport:
-            alis = bynogame[item]
-            satis_gross = skinport[item] * kur
-            satis_net = satis_gross * (1 - komisyon)
-            kar = satis_net - alis
-            kar_orani = kar / alis if alis > 0 else 0
+    for item in skinport:
+        sp_fiyat_net = skinport[item] * eur_try * (1 - komisyon)
 
-            if kar_orani >= min_kar_orani:
-                sonuc.append((item, round(alis, 2), round(satis_net, 2), round(kar, 2), round(kar_orani * 100, 2)))
+        if item not in bynogame:
+            continue
 
-    # Alış fiyatına göre yüksekten düşüğe sıralama
-    return sorted(sonuc, key=lambda x: x[1], reverse=True)
+        fiyat = bynogame[item]["price"]
+        url = bynogame[item]["url"]
+
+        kar = sp_fiyat_net - fiyat
+        kar_orani = kar / fiyat if fiyat > 0 else 0
+
+        if kar_orani >= min_kar_orani:
+            sonuc.append({
+                "skin": item,
+                "alis": round(fiyat, 2),
+                "link": url,
+                "skinport_net": round(sp_fiyat_net, 2),
+                "kar": round(kar, 2),
+                "kar_orani": round(kar_orani * 100, 2)
+            })
+
+    return sorted(sonuc, key=lambda x: x["kar"], reverse=True)
+
+# ---------- GUI Kısmı ----------
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("CS2 Arbitraj Hesaplayıcı")
+        self.root.geometry("1000x600")
+
+        # Arama kutusu
+        Label(root, text="Ürün Ara:").pack(anchor=W, padx=10, pady=5)
+        self.search_var = StringVar()
+        self.search_var.trace("w", self.update_filter)
+        Entry(root, textvariable=self.search_var, width=40).pack(anchor=W, padx=10)
+
+        # Tablo başlıkları
+        columns = ("skin", "alis", "link", "skinport_net", "kar", "kar_orani")
+        self.tree = ttk.Treeview(root, columns=columns, show="headings")
+        for col in columns:
+            self.tree.heading(col, text=col.capitalize(), command=lambda c=col: self.sort_by(c, False))
+            self.tree.column(col, anchor=CENTER)
+        self.tree.pack(fill=BOTH, expand=True, padx=10, pady=10)
+
+        # Status bar
+        self.status = Label(root, text="Hazır", relief=SUNKEN, anchor=W)
+        self.status.pack(fill=X)
+
+        # Verileri tut
+        self.data = []
+
+        # Başlat düğmesi
+        self.btn_fetch = ttk.Button(root, text="Verileri Güncelle", command=self.start_fetch)
+        self.btn_fetch.pack(pady=5)
+
+    def start_fetch(self):
+        self.btn_fetch.config(state=DISABLED)
+        self.status.config(text="Veriler çekiliyor... Lütfen bekleyin.")
+        threading.Thread(target=self.fetch_data).start()
+
+    def fetch_data(self):
+        try:
+            eur_try = get_exchange_rate()
+            skinport = get_skinport_prices()
+            bynogame = get_bynogame_prices(LIMIT, SAYFA_SAYISI)
+            self.data = compare_prices(skinport, bynogame, eur_try, SKINPORT_KOMISYON, MIN_KAR_ORANI)
+            self.update_table()
+            self.status.config(text=f"Veri güncellendi. Toplam {len(self.data)} ürün listelendi.")
+        except Exception as e:
+            messagebox.showerror("Hata", f"Veri çekme sırasında hata oluştu:\n{e}")
+            self.status.config(text="Hata oluştu.")
+        finally:
+            self.btn_fetch.config(state=NORMAL)
+
+    def update_table(self):
+        # Tablodaki tüm satırları temizle
+        for row in self.tree.get_children():
+            self.tree.delete(row)
+
+        # Filtreyi uygula ve ekle
+        filter_text = self.search_var.get().lower()
+        for item in self.data:
+            if filter_text in item["skin"].lower():
+                self.tree.insert("", "end", values=(
+                    item["skin"],
+                    item["alis"],
+                    item["link"],
+                    item["skinport_net"],
+                    item["kar"],
+                    item["kar_orani"]
+                ))
+
+    def update_filter(self, *args):
+        self.update_table()
+
+    def sort_by(self, col, descending):
+        # Veriyi sırala
+        self.data.sort(key=lambda x: x[col], reverse=descending)
+        self.update_table()
+
+        # Tersine sıralamayı toggle et
+        self.tree.heading(col, command=lambda: self.sort_by(col, not descending))
 
 def main():
-    print(f"{Fore.GREEN}=== CS2 Skin Kar Marjı Hesaplayıcı ==={Style.RESET_ALL}")
-
-    kur = get_euro_exchange_rate()
-
-    print(f"\n{Fore.MAGENTA}🔄 Veriler çekiliyor...\n")
-
-    skinport = get_skinport_prices()
-    bynogame = get_bynogame_prices(LIMIT, SAYFA_SAYISI)
-
-    print(f"\n{Fore.GREEN}✅ Skinport'tan gelen ürün sayısı: {len(skinport)}")
-    print(f"✅ ByNoGame'den gelen ürün sayısı: {len(bynogame)}\n")
-
-    print(f"{Fore.MAGENTA}📊 Kârlı ürünler listeleniyor (Min kâr: %{MIN_KAR_ORANI * 100:.0f})...\n")
-
-    sonuc = compare_prices(skinport, bynogame, kur, SKINPORT_KOMISYON, MIN_KAR_ORANI)
-
-    if not sonuc:
-        print(f"{Fore.RED}❌ Kârlı skin bulunamadı.")
-        return
-
-    tablo = tabulate(sonuc, headers=["Skin", "Alış (TRY)", "Satış Net (TRY)", "Kâr", "Kâr %"], tablefmt="fancy_grid")
-    print(tablo)
+    root = Tk()
+    app = App(root)
+    root.mainloop()
 
 if __name__ == "__main__":
     main()
-
