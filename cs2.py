@@ -12,7 +12,7 @@ init(autoreset=True)
 SKINPORT_KOMISYON = 0.12
 MIN_KAR_ORANI = 0.20  # %20
 LIMIT = 500
-SAYFA_SAYISI = 10  # GUI için sayfa sayısını küçülttüm performans için
+SAYFA_SAYISI = 10  
 DEFAULT_EUR_TRY = 45.0
 
 def get_exchange_rate():
