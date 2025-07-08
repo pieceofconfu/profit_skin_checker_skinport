@@ -16,11 +16,11 @@ A powerful desktop GUI tool built with Python and Tkinter that compares **Skinpo
 
 ---
 
-## 🖥️ Screenshots
+[## 🖥️ Screenshots
 
 > _(You can add screenshots here to show the interface.)_
 
----
+---](url)
 
 ## 🚀 How It Works
 
