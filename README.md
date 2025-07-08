@@ -14,6 +14,13 @@ A powerful desktop GUI tool built with Python and Tkinter that compares **Skinpo
 - 🇹🇷 EUR → TRY exchange rate pulled live (fallback available)
 - ⚡ Multithreaded data fetching for better performance
 
+---
+
+## 🖥️ Screenshots
+![Screenshot from 2025-07-08 10-30-58](https://github.com/user-attachments/assets/48d717e5-7f81-4603-b285-cad6a8aad698)
+![Screenshot from 2025-07-08 10-31-44](https://github.com/user-attachments/assets/02a579de-4904-48e8-832d-da577952ca23)
+
+---
 
 ## 🚀 How It Works
 
