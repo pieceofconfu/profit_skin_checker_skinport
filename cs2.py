@@ -12,7 +12,7 @@ init(autoreset=True)
 SKINPORT_KOMISYON = 0.12
 MIN_KAR_ORANI = 0.20  # %20
 LIMIT = 500
-SAYFA_SAYISI = 10  
+SAYFA_SAYISI = 10  # GUI için sayfa sayısını küçülttüm performans için
 DEFAULT_EUR_TRY = 45.0
 
 def get_exchange_rate():
@@ -28,8 +28,12 @@ def get_exchange_rate():
 
 def get_skinport_prices():
     url = "https://api.skinport.com/v1/items?currency=EUR"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        "Accept": "application/json",
+    }
     try:
-        r = requests.get(url, timeout=15)
+        r = requests.get(url, headers=headers, timeout=15)
         r.raise_for_status()
         items = r.json()
         return {
@@ -40,6 +44,7 @@ def get_skinport_prices():
     except Exception as e:
         print(f"{Fore.RED}❌ Skinport verisi alınamadı: {e}")
         return {}
+
 
 def get_bynogame_prices(limit, sayfa_sayisi):
     all_items = {}
