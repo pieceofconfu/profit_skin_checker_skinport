@@ -17,8 +17,8 @@ A powerful desktop GUI tool built with Python and Tkinter that compares **Skinpo
 ---
 
 ## 🖥️ Screenshots
-![Screenshot from 2025-07-08 10-30-58](https://github.com/user-attachments/assets/48d717e5-7f81-4603-b285-cad6a8aad698)
-![Screenshot from 2025-07-08 10-31-44](https://github.com/user-attachments/assets/02a579de-4904-48e8-832d-da577952ca23)
+<img width="1920" height="1080" alt="Screenshot from 2025-07-18 14-15-07" src="https://github.com/user-attachments/assets/85ed411a-d8fc-4d9b-bbcd-d00e38a3683b" />
+<img width="1920" height="1080" alt="Screenshot from 2025-07-18 14-15-26" src="https://github.com/user-attachments/assets/d5bf22a7-7e64-4608-a7ca-444ca9b2a560" />
 
 ---
 
