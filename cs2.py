@@ -46,13 +46,17 @@ def get_skinport_prices():
     headers = {
         "User-Agent": "Mozilla/5.0",
         "Accept": "application/json",
+        "Accept-Encoding": "br, gzip, deflate"
     }
     try:
         r = requests.get(url, headers=headers, timeout=15)
         r.raise_for_status()
         items = r.json()
         return {
-            item["market_hash_name"]: float(item["min_price"])
+            item["market_hash_name"]: {
+                "min_price": float(item["min_price"]),
+                "quantity": int(item.get("quantity", 0))
+            }
             for item in items
             if item.get("min_price")
         }
@@ -75,10 +79,12 @@ def get_bynogame_prices(limit, sayfa_sayisi):
             json_data = r.json()
             items = json_data.get("data", {}).get("result", [])
             for item in items:
-                name = item.get("product", {}).get("marketHashName")
+                product_info = item.get("product", {})
+                name = product_info.get("marketHashName")
                 price = item.get("price")
-                product_id = item.get("product", {}).get("id")
-                product_url = f"https://www.bynogame.com/urun/{product_id}" if product_id else ""
+                product_id = product_info.get("id")
+                slug = product_info.get("slug", "").strip()
+                product_url = f"https://www.bynogame.com/en/games/cs2-skin/{slug}-p{product_id}" if product_id and slug else ""
                 if name and isinstance(price, (int, float)):
                     all_items[name] = {
                         "price": price,
@@ -92,7 +98,8 @@ def get_bynogame_prices(limit, sayfa_sayisi):
 def compare_prices(skinport, bynogame, eur_try, komisyon, min_kar_orani):
     sonuc = []
     for item in skinport:
-        sp_fiyat_net = skinport[item] * eur_try * (1 - komisyon)
+        sp_fiyat_net = skinport[item]["min_price"] * eur_try * (1 - komisyon)
+        likidite = skinport[item]["quantity"]
         if item not in bynogame:
             continue
         fiyat = bynogame[item]["price"]
@@ -106,7 +113,8 @@ def compare_prices(skinport, bynogame, eur_try, komisyon, min_kar_orani):
                 "link": url,
                 "skinport_net": sp_fiyat_net,
                 "kar": kar,
-                "kar_orani": kar_orani * 100
+                "kar_orani": kar_orani * 100,
+                "likidite": likidite
             })
     return sorted(sonuc, key=lambda x: x["kar"], reverse=True)
 
@@ -114,7 +122,7 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title("CS2 Arbitraj Hesaplayıcı")
-        self.root.geometry("1100x650")
+        self.root.geometry("1150x650")
 
         self.currency_var = StringVar(value="TRY")
         self.kar_orani_var = DoubleVar(value=DEFAULT_KAR_ORANI * 100)
@@ -130,7 +138,7 @@ class App:
         self.search_var.trace("w", self.update_filter)
         Entry(root, textvariable=self.search_var, width=40).pack(anchor=W, padx=10)
 
-        columns = ("skin", "alis", "link", "skinport_net", "kar", "kar_orani")
+        columns = ("skin", "alis", "link", "skinport_net", "kar", "kar_orani", "likidite")
         self.tree = ttk.Treeview(root, columns=columns, show="headings")
         for col in columns:
             self.tree.heading(col, text=col.capitalize(), command=lambda c=col: self.sort_by(c, False))
@@ -183,7 +191,8 @@ class App:
                     item["link"],
                     format_number(item["skinport_net"]),
                     format_number(item["kar"]),
-                    format_percent(item["kar_orani"])
+                    format_percent(item["kar_orani"]),
+                    format_number(item["likidite"])
                 ), tags=tags)
         self.tree.tag_configure("high", background="#d0f0c0")
         self.tree.tag_configure("mid", background="#fffacd")
