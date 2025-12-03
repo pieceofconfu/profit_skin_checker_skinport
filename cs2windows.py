@@ -11,7 +11,7 @@ import time
 init(autoreset=True)
 
 # Sabit ayarlar
-SKINPORT_KOMISYON = 0.05  # KOMİSYON %5
+SKINPORT_KOMISYON = 0.05  # KOMİSYON %12'den %5'e güncellendi (0.05)
 DEFAULT_KAR_ORANI = 0.20
 LIMIT = 500
 SAYFA_SAYISI = 10
@@ -23,11 +23,9 @@ CURRENCY_RATES = {
     "USD": 1.1
 }
 
-# Kabul edilen kategori isimleri
-ACCEPTED_CATEGORIES = ["Weapon", "Sticker"]
-
 def format_number(num):
     """Sayıları binlik ayracı ile biçimlendirir."""
+    # Virgülden sonra ondalık basamakları kaldırmak için round() kullanıyoruz
     return "{:,.0f}".format(round(num)).replace(",", ".")
 
 def format_percent(num):
@@ -63,19 +61,14 @@ def get_skinport_prices():
                 response = client.get(url)
                 response.raise_for_status()
                 items = response.json()
-                
-                # Sadece Silah ve Stickerları filtrele
-                filtered_items = [
-                    item for item in items 
-                    if item.get("min_price") and item.get("category") in ACCEPTED_CATEGORIES
-                ]
-                
                 return {
                     item["market_hash_name"]: {
                         "min_price": float(item["min_price"]),
+                        # Likidite için quantity (miktar) verisini çekiyoruz
                         "quantity": int(item.get("quantity", 0)) 
                     }
-                    for item in filtered_items
+                    for item in items
+                    if item.get("min_price")
                 }
         except Exception as e:
             print(f"{Fore.RED}❌ Skinport verisi Deneme {attempt+1} başarısız: {e}")
@@ -88,14 +81,16 @@ def get_skinport_prices():
                 return {}
 
 def get_bynogame_prices(limit, sayfa_sayisi):
-    """ByNoGame API'sinden liste fiyatlarını çeker ve filtreler."""
+    """ByNoGame API'sinden liste fiyatlarını çeker."""
     all_items = {}
     headers = {
         "User-Agent": "Mozilla/5.0",
         "Accept": "application/json"
     }
+    # Cloudflare koruması için cloudscraper kullanılıyor
     scraper = cloudscraper.create_scraper() 
     for page in range(1, sayfa_sayisi + 1):
+        # API'den tüm liste fiyatlarını çekiyoruz
         url = f"https://gw.bynogame.com/steam-listings/v2/listings?limit={limit}&page={page}&sort=Id:-1"
         try:
             r = scraper.get(url, headers=headers, timeout=15)
@@ -108,16 +103,11 @@ def get_bynogame_prices(limit, sayfa_sayisi):
                 price = item.get("price")
                 product_id = product_info.get("id")
                 slug = product_info.get("slug", "").strip()
-                category_name = product_info.get("categoryName") # Kategori adı çekiliyor
-                
-                # FİLTRELEME: Sadece kabul edilen kategorileri al
-                if category_name not in ACCEPTED_CATEGORIES:
-                    continue
-                
+                # ByNoGame ürün linki oluşturuluyor
                 product_url = f"https://www.bynogame.com/en/games/cs2-skin/{slug}-p{product_id}" if product_id and slug else "" 
                 if name and isinstance(price, (int, float)):
                     all_items[name] = {
-                        "price": price, 
+                        "price": price, # ByNoGame alış fiyatı
                         "url": product_url
                     }
             print(f"{Fore.CYAN}📄 ByNoGame Sayfa {page}: {len(items)} ürün")
@@ -126,10 +116,10 @@ def get_bynogame_prices(limit, sayfa_sayisi):
     return all_items
 
 def compare_prices(skinport, bynogame, eur_try, komisyon, min_kar_orani):
-    """Skinport ve ByNoGame fiyatlarını karşılaştırır."""
+    """Skinport ve ByNoGame fiyatlarını karşılaştırır ve arbitraj fırsatlarını hesaplar."""
     sonuc = []
     for item in skinport:
-        # Skinport Net Satış Fiyatı (EUR * Kur * (1 - %5 Komisyon))
+        # Skinport Net Satış Fiyatı (EUR * Kur * (1 - Komisyon))
         sp_fiyat_net = skinport[item]["min_price"] * eur_try * (1 - komisyon)
         likidite = skinport[item]["quantity"]
 
@@ -155,7 +145,7 @@ def compare_prices(skinport, bynogame, eur_try, komisyon, min_kar_orani):
                 "likidite": likidite
             })
             
-    # Likiditeye göre (en yüksek miktar en başta) sıralama
+    # SONUÇ: Kâr yerine Likiditeye göre (en yüksek miktar en başta) sıralama yapıldı.
     return sorted(sonuc, key=lambda x: x["likidite"], reverse=True)
 
 class App:
@@ -184,13 +174,14 @@ class App:
         self.tree = ttk.Treeview(root, columns=columns, show="headings")
         for col in columns:
             self.tree.heading(col, text=col.capitalize(), command=lambda c=col: self.sort_by(c, False))
+            # Likidite sütununun daha dar olması için
             if col == "likidite":
                  self.tree.column(col, anchor=CENTER, width=100)
             else:
                 self.tree.column(col, anchor=CENTER)
 
         self.tree.pack(fill=BOTH, expand=True, padx=10, pady=10)
-        self.tree.bind("<Double-1>", self.open_link)
+        self.tree.bind("<Double-1>", self.open_link) # Çift tıklama ile linki aç
 
         # Durum Çubuğu ve Güncelle Butonu
         self.status = Label(root, text="Hazır", relief=SUNKEN, anchor=W)
@@ -223,7 +214,7 @@ class App:
             self.status.config(text="Veriler karşılaştırılıyor...")
             self.data = compare_prices(skinport, bynogame, eur_rate, komisyon, kar_orani)
             
-            self.root.after(0, self.update_table)
+            self.root.after(0, self.update_table) # Ana thread'de tabloyu güncelle
             self.status.config(text=f"Veri güncellendi. Toplam {len(self.data)} ürün listelendi.")
             
         except Exception as e:
@@ -242,10 +233,11 @@ class App:
         for item in self.data:
             if filter_text in item["skin"].lower():
                 tags = ()
+                # Kar Oranına göre renklendirme
                 if item["kar_orani"] >= 25:
-                    tags = ("high",)
+                    tags = ("high",) # Yüksek kar
                 elif item["kar_orani"] >= 10:
-                    tags = ("mid",)
+                    tags = ("mid",) # Orta kar
                     
                 self.tree.insert("", "end", values=(
                     item["skin"],
@@ -254,11 +246,12 @@ class App:
                     format_number(item["skinport_net"]),
                     format_number(item["kar"]),
                     format_percent(item["kar_orani"]),
-                    format_number(item["likidite"])
+                    format_number(item["likidite"]) # Likiditeyi tabloya ekle
                 ), tags=tags)
                 
-        self.tree.tag_configure("high", background="#d0f0c0")
-        self.tree.tag_configure("mid", background="#fffacd")
+        # Renk Etiketlerini Ayarla
+        self.tree.tag_configure("high", background="#d0f0c0") # Açık yeşil
+        self.tree.tag_configure("mid", background="#fffacd")  # Açık sarı
 
     def update_filter(self, *args):
         """Arama kutusuna yazıldıkça tabloyu yeniden filtreler."""
@@ -267,26 +260,23 @@ class App:
     def sort_by(self, col, descending):
         """Tablo sütun başlığına tıklandığında veriyi sıralar."""
         
+        # Sayısal değerleri doğru sıralamak için int/float'a çevirme.
         def convert_value(item):
             value = item[col]
             if col in ["alis", "skinport_net", "kar", "kar_orani", "likidite"]:
-                # Sayısal değerleri doğru sıralamak için int/float'a çevirme.
-                # format_percent ve format_number'ın oluşturduğu biçimi temizler.
-                try:
-                    # Virgülleri sil, yüzdeyi sil ve float'a çevir
-                    return float(str(value).replace(".", "").replace(",", ".").replace(" %", ""))
-                except ValueError:
-                    return 0.0 # Çevrilemezse sıfır kabul et
+                return float(value) if isinstance(value, (int, float)) else float(str(value).replace(".", "").replace(",", "").replace(" %", ""))
             return value
 
         self.data.sort(key=convert_value, reverse=descending)
         self.update_table()
+        # Bir sonraki tıklamada tersine sıralama yapmak için komutu yeniden ayarla
         self.tree.heading(col, command=lambda: self.sort_by(col, not descending))
 
     def open_link(self, event):
         """Çift tıklanan ürünün ByNoGame linkini tarayıcıda açar."""
         selected = self.tree.selection()
         if selected:
+            # Tablo verilerinden link (3. indeks) çekiliyor
             item = self.tree.item(selected[0])["values"]
             url = item[2] 
             if url:
